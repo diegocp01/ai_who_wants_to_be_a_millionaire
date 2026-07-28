@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta
+      name="description"
+      content="Claude Code and Codex race through ten frontier AI benchmark questions."
+    >
+    <title>Model Millionaire</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23d7b767'/%3E%3Cpath d='M5 5h6v6H5z' fill='%23040912'/%3E%3C/svg%3E"
+    >
+    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='cinematic.css') }}">
+    <script type="module" src="{{ url_for('static', filename='app.js') }}"></script>
+  </head>
+  <body>
+    <canvas id="studio" aria-hidden="true"></canvas>
+    <div class="studio-fallback" data-webgl-fallback hidden>
+      The 3D studio could not start. The quiz still works.
+    </div>
+
+    <main class="game" aria-label="Model Millionaire AI competition">
+      <header class="topbar">
+        <a class="brand" href="/" aria-label="Model Millionaire home">
+          <span class="brand__mark" aria-hidden="true">M</span>
+          <span>
+            <strong>Model Millionaire</strong>
+            <small>Frontier intelligence, under pressure</small>
+          </span>
+        </a>
+
+        <div class="round-readout" aria-live="polite">
+          <div class="round-readout__number">
+            <span>Round</span>
+            <strong><span data-round-number>01</span><i>/10</i></strong>
+          </div>
+          <div class="round-readout__prize">
+            <span>This question</span>
+            <strong data-question-value>$500</strong>
+          </div>
+        </div>
+
+        <div class="topbar__actions">
+          <button
+            class="utility-button utility-button--narrator"
+            type="button"
+            data-toggle-narrator
+            aria-pressed="true"
+          >
+            Narrator on
+          </button>
+          <button class="utility-button" type="button" data-open-setup>
+            Models
+          </button>
+        </div>
+      </header>
+
+      <ol class="progress" data-progress aria-label="Round progress"></ol>
+
+      <section class="scoreboard" aria-label="Scores">
+        <article class="contestant contestant--claude" data-contestant="claude">
+          <div class="contestant__identity">
+            <span class="contestant__signal" aria-hidden="true"></span>
+            <div>
+              <small>Contestant 01</small>
+              <h2>Claude Code</h2>
+              <p data-claude-model-label>Model pending</p>
+              <p class="contestant__winnings" data-winnings="claude">$0 won</p>
+            </div>
+          </div>
+          <aside class="trace-bubble" data-trace-panel="claude" aria-live="polite">
+            <header>
+              <span>Reasoning summary</span>
+              <i data-trace-state="claude">Standby</i>
+            </header>
+            <p data-trace-text="claude">Provider traces will appear here when available.</p>
+          </aside>
+          <strong class="score" data-score="claude">0</strong>
+        </article>
+
+        <article class="contestant contestant--codex" data-contestant="codex">
+          <strong class="score" data-score="codex">0</strong>
+          <div class="contestant__identity">
+            <span class="contestant__signal" aria-hidden="true"></span>
+            <div>
+              <small>Contestant 02</small>
+              <h2>Codex</h2>
+              <p data-codex-model-label>Model pending</p>
+              <p class="contestant__winnings" data-winnings="codex">$0 won</p>
+            </div>
+          </div>
+          <aside class="trace-bubble" data-trace-panel="codex" aria-live="polite">
+            <header>
+              <span>Reasoning summary</span>
+              <i data-trace-state="codex">Standby</i>
+            </header>
+            <p data-trace-text="codex">Provider traces will appear here when available.</p>
+          </aside>
+        </article>
+      </section>
+
+      <section class="stage-figures" aria-label="Studio contestants and presenter">
+        <div class="prize-rack prize-rack--claude" aria-label="Claude Code prize bags">
+          <div class="prize-rack__bags" data-prize-stack="claude"></div>
+        </div>
+        <div class="prize-rack prize-rack--codex" aria-label="Codex prize bags">
+          <div class="prize-rack__bags" data-prize-stack="codex"></div>
+        </div>
+        <figure class="presenter-figure" aria-label="Model Millionaire presenter">
+          <img
+            src="{{ url_for('static', filename='assets/presenter-cutout.png') }}"
+            alt="The seated Model Millionaire presenter"
+          >
+        </figure>
+      </section>
+
+      <aside
+        class="presenter-subtitles"
+        data-presenter-subtitles
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        hidden
+      >
+        <span>Presenter · live subtitles</span>
+        <p data-presenter-subtitle-text></p>
+      </aside>
+
+      <section class="round-stage" aria-label="Current question">
+        <div class="host-line" data-host-line role="status" aria-live="polite">
+          Choose the contenders. Then we begin.
+        </div>
+
+        <article class="question-card">
+          <header class="question-card__meta">
+            <span data-question-source>HLE Verified Gold</span>
+            <span data-question-subject>Waiting for game</span>
+          </header>
+          <div class="question-card__scroll" data-question-scroll>
+            <p class="question-card__text" data-question>
+              Ten difficult questions. Two fresh inferences per round. One winner.
+            </p>
+          </div>
+          <button class="question-card__expand" type="button" data-expand-question disabled>
+            Read full question
+          </button>
+        </article>
+
+        <ol class="choice-grid" data-choices aria-label="Answer choices">
+          {% for label in ["A", "B", "C", "D"] %}
+          <li class="choice" data-choice tabindex="0">
+            <span class="choice__label" data-choice-label>{{ label }}</span>
+            <span class="choice__text" data-choice-text>Answer option</span>
+            <span class="choice__tooltip" data-choice-tooltip role="tooltip">
+              Answer option
+            </span>
+          </li>
+          {% endfor %}
+        </ol>
+
+        <div class="answer-grid" aria-label="Contestant answers">
+          <article class="answer-card" data-answer-card="claude">
+            <header>
+              <strong>Claude</strong>
+              <span data-result-state="claude">Standing by</span>
+            </header>
+            <p data-answer="claude">—</p>
+            <footer>
+              <span data-verdict="claude">No verdict</span>
+              <strong data-latency="claude">—</strong>
+            </footer>
+          </article>
+
+          <article class="answer-card" data-answer-card="codex">
+            <header>
+              <strong>Codex</strong>
+              <span data-result-state="codex">Standing by</span>
+            </header>
+            <p data-answer="codex">—</p>
+            <footer>
+              <span data-verdict="codex">No verdict</span>
+              <strong data-latency="codex">—</strong>
+            </footer>
+          </article>
+        </div>
+
+        <div class="round-controls">
+          <p class="ground-truth" data-ground-truth aria-live="polite">
+            Ground truth is revealed after both answers land.
+          </p>
+          <button class="lock-button" type="button" data-round-action disabled>
+            <span data-action-label>Waiting for models</span>
+            <span class="lock-button__icon" aria-hidden="true">↗</span>
+          </button>
+        </div>
+      </section>
+    </main>
+
+    <section
+      class="setup-modal"
+      data-setup
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="setup-title"
+    >
+      <div class="setup-card">
+        <p class="eyebrow">Tonight's main event</p>
+        <h1 id="setup-title">Ten questions.<br>Two machines. One crown.</h1>
+        <p class="setup-card__intro">
+          Both models receive the same question at the same instant. A point goes
+          to the fastest correct answer. Every round starts a completely fresh
+          inference with no conversation memory.
+        </p>
+
+        <div class="model-pickers">
+          <label class="model-picker">
+            <span>
+              <strong>Claude Code</strong>
+              <i class="connection" data-status="claude">Checking subscription…</i>
+            </span>
+            <select data-model="claude" aria-label="Claude Code model">
+              <option value="">Default model</option>
+              <option value="opus">Opus</option>
+              <option value="sonnet">Sonnet</option>
+              <option value="haiku" selected>Haiku · default</option>
+            </select>
+          </label>
+
+          <label class="model-picker">
+            <span>
+              <strong>Codex</strong>
+              <i class="connection" data-status="codex">Checking subscription…</i>
+            </span>
+            <select data-model="codex" aria-label="Codex model">
+              <option value="">Loading models…</option>
+            </select>
+          </label>
+        </div>
+
+        <p class="checkpoint-note" data-checkpoint-note hidden></p>
+        <p class="setup-error" data-setup-error role="alert"></p>
+        <button class="start-button" type="button" data-start disabled>
+          <span data-start-label>Enter the studio</span>
+          <span data-start-round aria-hidden="true">Start round 01</span>
+        </button>
+        <p class="subscription-note">
+          Local subscription sessions only · no API keys · one inference per model per round
+        </p>
+      </div>
+    </section>
+
+    <section
+      class="question-modal"
+      data-question-modal
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="full-question-title"
+      hidden
+    >
+      <div class="question-modal__card">
+        <header>
+          <div>
+            <p class="eyebrow">Complete prompt</p>
+            <h2 id="full-question-title">Round <span data-modal-round>01</span></h2>
+          </div>
+          <button type="button" data-close-question aria-label="Close full question">×</button>
+        </header>
+        <pre data-full-question></pre>
+      </div>
+    </section>
+
+    <section
+      class="final-modal"
+      data-final
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="final-title"
+      hidden
+    >
+      <div class="final-card">
+        <p class="eyebrow">Final result</p>
+        <h2 id="final-title" data-final-title>The crown has a new owner.</h2>
+        <p data-final-score>Claude 0 · Codex 0</p>
+        <button class="start-button" type="button" data-restart>
+          <span>Run a new match</span>
+          <span aria-hidden="true">Fresh sessions</span>
+        </button>
+      </div>
+    </section>
+
+    <audio data-narrator-audio preload="auto" hidden></audio>
+    <div class="sr-only" data-live-region aria-live="assertive"></div>
+  </body>
+</html>

@@ -1,0 +1,39 @@
+# Python environments and caches
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*.so
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+
+# Runtime game data and narration
+history.json
+narration.json
+static/narration/
+*.json.tmp
+
+# Generated previews and browser artifacts
+output/
+.playwright-mcp/
+playwright-report/
+test-results/
+
+# Logs and editor files
+*.log
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# macOS
+.DS_Store
