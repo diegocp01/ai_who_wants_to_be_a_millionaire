@@ -163,6 +163,25 @@ class AppTestCase(TestCase):
             )
             self.assertEqual(len(question["options"]), 4)
 
+    def test_questions_download_includes_answers_and_attachment_name(self):
+        response = self.client.get("/api/game/questions/download")
+        payload = response.get_json()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.mimetype, "application/json")
+        self.assertIn(
+            'filename="model-millionaire-questions-and-answers.json"',
+            response.headers["Content-Disposition"],
+        )
+        self.assertEqual(payload["count"], 10)
+        self.assertEqual(len(payload["questions"]), 10)
+        first = payload["questions"][0]
+        self.assertEqual(first["correct_option"], "B")
+        self.assertEqual(
+            first["expected_answer"],
+            first["options"][1]["text"],
+        )
+
     def test_answer_matcher_allows_final_answer_label_and_latex_spacing(self):
         self.assertTrue(
             _answer_is_correct(
@@ -336,6 +355,90 @@ class AppTestCase(TestCase):
             "gpt-5.3-codex-spark",
         )
 
+    def test_legacy_incomplete_final_round_is_invalidated_and_pruned(self):
+        completed_questions = [
+            {
+                "rank": rank,
+                "winner": "codex",
+                "narration_completed_at":
+                    f"2026-07-28T13:{rank:02d}:00.000-04:00",
+            }
+            for rank in range(1, 10)
+        ]
+        completed_questions.append(
+            {
+                "rank": 10,
+                "question": QUESTIONS[9]["question"],
+                "winner": "codex",
+                "narration_completed_at":
+                    "2026-07-28T14:00:00.000-04:00",
+            }
+        )
+        self.narration_file.write_text(
+            json.dumps(
+                [
+                    {
+                        "episode_id": "legacy-incomplete-final",
+                        "episode_completed_at":
+                            "2026-07-28T14:00:01.000-04:00",
+                        "questions": completed_questions,
+                    }
+                ]
+            ),
+            encoding="utf-8",
+        )
+        self.history_file.write_text(
+            json.dumps(
+                [
+                    {
+                        "question": QUESTIONS[9]["question"],
+                        "expected_answer":
+                            QUESTIONS[9]["ground_truth"]["answer"],
+                        "claude_code_answer": "",
+                        "codex_answer": "C",
+                    }
+                ]
+            ),
+            encoding="utf-8",
+        )
+
+        checkpoint = self.client.get("/api/game/checkpoint").get_json()
+
+        self.assertTrue(checkpoint["active"])
+        self.assertFalse(checkpoint["episode_completed"])
+        self.assertEqual(checkpoint["next_rank"], 10)
+        self.assertEqual(len(checkpoint["completed_rounds"]), 9)
+        self.assertEqual(
+            json.loads(self.history_file.read_text(encoding="utf-8")),
+            [],
+        )
+        with (
+            patch(
+                "app.run_claude_with_trace",
+                return_value=ProviderResponse("C"),
+            ) as run_claude,
+            patch(
+                "app.run_codex_with_trace",
+                return_value=ProviderResponse("C"),
+            ) as run_codex,
+            patch(
+                "app._complete_question_narration",
+                return_value="/api/narration/audio/checkpoint/result.wav",
+            ),
+        ):
+            response = self.client.post(
+                "/api/game/round",
+                json={
+                    "rank": 10,
+                    "episode_id": "legacy-incomplete-final",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.get_json()["round_complete"])
+        run_claude.assert_called_once()
+        run_codex.assert_called_once()
+
     def test_checkpoint_does_not_revive_an_older_unfinished_episode(self):
         self.narration_file.write_text(
             json.dumps(
@@ -360,6 +463,67 @@ class AppTestCase(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.get_json(), {"active": False})
+
+    def test_completed_model_pair_restores_saved_final_instead_of_new_game(self):
+        completed_questions = [
+            {
+                "rank": rank,
+                "winner": "codex",
+                "narration_completed_at":
+                    f"2026-07-28T13:{rank:02d}:00.000-04:00",
+            }
+            for rank in range(1, 11)
+        ]
+        self.narration_file.write_text(
+            json.dumps(
+                [
+                    {
+                        "episode_id": "completed-model-pair",
+                        "episode_day_time": "2026-07-28T12:00:00.000-04:00",
+                        "claude_model": "haiku",
+                        "codex_model": "gpt-5.3-codex-spark",
+                        "episode_completed_at":
+                            "2026-07-28T14:00:00.000-04:00",
+                        "questions": completed_questions,
+                    },
+                    {
+                        "episode_id": "accidental-restart",
+                        "episode_day_time": "2026-07-28T15:00:00.000-04:00",
+                        "claude_model": "haiku",
+                        "codex_model": "gpt-5.3-codex-spark",
+                        "episode_completed_at": None,
+                        "questions": [
+                            {
+                                "rank": 1,
+                                "winner": None,
+                                "narration_completed_at": None,
+                            }
+                        ],
+                    },
+                ]
+            ),
+            encoding="utf-8",
+        )
+
+        checkpoint = self.client.get("/api/game/checkpoint").get_json()
+        episode = self.client.post(
+            "/api/narration/episode",
+            json={
+                "claude_model": "haiku",
+                "codex_model": "gpt-5.3-codex-spark",
+            },
+        ).get_json()
+
+        self.assertTrue(checkpoint["active"])
+        self.assertTrue(checkpoint["episode_completed"])
+        self.assertEqual(checkpoint["episode_id"], "completed-model-pair")
+        self.assertEqual(len(checkpoint["completed_rounds"]), 10)
+        self.assertEqual(checkpoint["scores"], {"claude": 0, "codex": 10})
+        self.assertTrue(episode["reused"])
+        self.assertEqual(episode["episode_id"], "completed-model-pair")
+        self.assertTrue(episode["checkpoint"]["episode_completed"])
+        saved = json.loads(self.narration_file.read_text(encoding="utf-8"))
+        self.assertEqual(len(saved), 2)
 
     @patch("app.run_codex_with_trace")
     @patch("app.run_claude_with_trace")
@@ -393,10 +557,153 @@ class AppTestCase(TestCase):
             json={"rank": 1, "episode_id": "checkpoint-episode"},
         )
 
-        self.assertEqual(response.status_code, 400)
-        self.assertIn("already complete", response.get_json()["error"])
+        payload = response.get_json()
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(payload["code"], "round_already_complete")
+        self.assertIn("already complete", payload["error"])
+        self.assertTrue(payload["checkpoint"]["active"])
+        self.assertEqual(payload["checkpoint"]["episode_id"], "checkpoint-episode")
+        self.assertEqual(payload["checkpoint"]["next_rank"], 2)
+
+        stream_response = self.client.post(
+            "/api/game/round/stream",
+            json={"rank": 1, "episode_id": "checkpoint-episode"},
+        )
+        stream_payload = stream_response.get_json()
+        self.assertEqual(stream_response.status_code, 409)
+        self.assertEqual(stream_payload["code"], "round_already_complete")
+        self.assertEqual(stream_payload["checkpoint"]["next_rank"], 2)
         run_claude.assert_not_called()
         run_codex.assert_not_called()
+
+    @patch(
+        "app._generate_narration_audio",
+        return_value="/api/narration/audio/checkpoint/result.wav",
+    )
+    @patch("app.run_codex_with_trace", return_value=ProviderResponse("B"))
+    @patch("app.run_claude_with_trace", return_value=ProviderResponse("B"))
+    def test_incomplete_legacy_checkpoint_reruns_both_contestants(
+        self,
+        run_claude,
+        run_codex,
+        _generate_audio,
+    ):
+        codex_result = {
+            "provider": "codex",
+            "name": "Codex",
+            "answer": "B",
+            "selected_label": "B",
+            "correct": True,
+            "latency_ms": 1200,
+            "prompt_sent_at": "2026-07-28T18:00:00.000Z",
+            "trace": None,
+            "error": None,
+            "saved_at": "2026-07-28T14:00:01.000-04:00",
+        }
+        self.narration_file.write_text(
+            json.dumps(
+                [
+                    {
+                        "episode_id": "partial-episode",
+                        "episode_day_time": "2026-07-28T14:00:00.000-04:00",
+                        "claude_model": "haiku",
+                        "codex_model": "gpt-test",
+                        "episode_completed_at": None,
+                        "questions": [
+                            {
+                                "rank": 1,
+                                "winner": None,
+                                "narration_completed_at": None,
+                                "contestant_results": {
+                                    "codex": codex_result,
+                                },
+                            }
+                        ],
+                    }
+                ]
+            ),
+            encoding="utf-8",
+        )
+
+        response = self.client.post(
+            "/api/game/round",
+            json={
+                "rank": 1,
+                "claude_model": "haiku",
+                "codex_model": "gpt-test",
+                "episode_id": "partial-episode",
+            },
+        )
+        payload = response.get_json()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(payload["round_complete"])
+        self.assertTrue(payload["fresh_inference"])
+        run_codex.assert_called_once()
+        run_claude.assert_called_once()
+        saved = json.loads(self.narration_file.read_text(encoding="utf-8"))
+        self.assertEqual(
+            set(saved[0]["questions"][0]["contestant_results"]),
+            {"claude", "codex"},
+        )
+
+    @patch(
+        "app._complete_question_narration",
+        return_value="/api/narration/audio/checkpoint/result.wav",
+    )
+    @patch("app.run_codex_with_trace", side_effect=RuntimeError("timed out"))
+    @patch("app.run_claude_with_trace", return_value=ProviderResponse("B"))
+    def test_incomplete_round_saves_neither_answer(
+        self,
+        run_claude,
+        run_codex,
+        _complete_narration,
+    ):
+        self.narration_file.write_text(
+            json.dumps(
+                [
+                    {
+                        "episode_id": "incomplete-episode",
+                        "claude_model": "haiku",
+                        "codex_model": "gpt-test",
+                        "episode_completed_at": None,
+                        "questions": [
+                            {
+                                "rank": 1,
+                                "winner": None,
+                                "narration_completed_at": None,
+                                "contestant_results": {},
+                            }
+                        ],
+                    }
+                ]
+            ),
+            encoding="utf-8",
+        )
+
+        response = self.client.post(
+            "/api/game/round",
+            json={
+                "rank": 1,
+                "claude_model": "haiku",
+                "codex_model": "gpt-test",
+                "episode_id": "incomplete-episode",
+            },
+        )
+        payload = response.get_json()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(payload["round_complete"])
+        self.assertIsNone(payload["winner"])
+        self.assertIsNone(payload["ground_truth"])
+        run_claude.assert_called_once()
+        run_codex.assert_called_once()
+        _complete_narration.assert_not_called()
+        saved = json.loads(self.narration_file.read_text(encoding="utf-8"))
+        question = saved[0]["questions"][0]
+        self.assertEqual(question["contestant_results"], {})
+        self.assertIsNone(question["narration_completed_at"])
+        self.assertFalse(self.history_file.exists())
 
     def test_extracts_only_codex_reasoning_summary(self):
         reasoning = type(

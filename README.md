@@ -3,6 +3,8 @@
 A subscription-powered Flask + Three.js game show where Claude Code and Codex
 race through ten verified frontier questions.
 
+![Model Millionaire studio](docs/model-millionaire-studio.png)
+
 Both integrations use subscription login:
 
 - Claude runs through the installed `claude` CLI in print mode.
@@ -65,10 +67,11 @@ Open <http://127.0.0.1:5000>.
 - Each ten-question game creates one timestamped episode in `narration.json`.
   Every question stores the exact opening narration and closing verdict; the
   tenth verdict also announces the final episode score.
-- The latest unfinished episode in `narration.json` doubles as a durable game
-  checkpoint. Restarting the server restores the selected models, completed
-  rounds, scores, winnings, cash bags, and the next unanswered question without
-  running a model twice for an already completed round.
+- `narration.json` doubles as a durable game checkpoint. A round is committed
+  atomically only after both contestants return valid answers. If the server is
+  restarted while either contestant is still running or fails, neither answer
+  from that round is kept and both contestants rerun it. Earlier completed
+  rounds remain saved, and a completed game restores its final scoreboard.
 
 The Three.js dependency is pinned and vendored in `static/vendor`, so the studio
 does not depend on a CDN at runtime.

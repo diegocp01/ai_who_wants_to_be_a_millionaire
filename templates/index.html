@@ -52,9 +52,13 @@
           >
             Narrator on
           </button>
-          <button class="utility-button" type="button" data-open-setup>
-            Models
-          </button>
+          <a
+            class="utility-button"
+            href="{{ url_for('download_questions') }}"
+            download="model-millionaire-questions-and-answers.json"
+          >
+            Questions
+          </a>
         </div>
       </header>
 

@@ -175,7 +175,10 @@ button:disabled {
 }
 
 .utility-button {
+  display: inline-flex;
+  align-items: center;
   justify-self: end;
+  justify-content: center;
   border: 1px solid var(--line);
   padding: 8px 13px;
   background: rgba(4, 9, 18, 0.64);
@@ -183,6 +186,7 @@ button:disabled {
   font-family: "DM Mono", monospace;
   font-size: 9px;
   letter-spacing: 0.12em;
+  text-decoration: none;
   text-transform: uppercase;
 }
 
@@ -324,6 +328,11 @@ button:disabled {
   font-size: clamp(30px, 3vw, 46px);
   font-weight: 400;
   line-height: 1;
+}
+
+/* Hide trace markup left in tabs opened before reasoning panels were removed. */
+.trace-bubble {
+  display: none !important;
 }
 
 .presenter-subtitles {

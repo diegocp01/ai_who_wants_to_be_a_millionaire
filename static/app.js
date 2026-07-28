@@ -23,7 +23,6 @@ const dom = {
   startRound: document.querySelector("[data-start-round]"),
   checkpointNote: document.querySelector("[data-checkpoint-note]"),
   setupError: document.querySelector("[data-setup-error]"),
-  openSetup: document.querySelector("[data-open-setup]"),
   narratorToggle: document.querySelector("[data-toggle-narrator]"),
   narratorAudio: document.querySelector("[data-narrator-audio]"),
   presenterSubtitles: document.querySelector("[data-presenter-subtitles]"),
@@ -325,13 +324,21 @@ function configureCheckpoint(checkpoint) {
 
   const completedCount = checkpoint.completed_rounds.length;
   const roundWord = completedCount === 1 ? "round" : "rounds";
-  dom.checkpointNote.textContent =
-    `Checkpoint restored · ${completedCount} ${roundWord} complete · ` +
-    `continuing with question ${checkpoint.next_rank}.`;
+  if (checkpoint.episode_completed) {
+    dom.checkpointNote.textContent =
+      `Saved episode restored · ${completedCount} ${roundWord} complete · ` +
+      "no model will be called again.";
+    dom.startLabel.textContent = "View saved result";
+    dom.startRound.textContent = "Episode complete";
+  } else {
+    dom.checkpointNote.textContent =
+      `Checkpoint restored · ${completedCount} ${roundWord} complete · ` +
+      `continuing with question ${checkpoint.next_rank}.`;
+    dom.startLabel.textContent = "Resume the episode";
+    dom.startRound.textContent =
+      `Continue round ${formatRound(checkpoint.next_rank)}`;
+  }
   dom.checkpointNote.hidden = false;
-  dom.startLabel.textContent = "Resume the episode";
-  dom.startRound.textContent =
-    `Continue round ${formatRound(checkpoint.next_rank)}`;
 }
 
 async function bootstrap() {
@@ -477,6 +484,11 @@ async function startMatch() {
       throw new Error(episode.error || "Could not start the narrated episode.");
     }
 
+    if (episode.checkpoint?.active) {
+      resumeMatchFromCheckpoint(episode.checkpoint);
+      return;
+    }
+
     state.episodeId = episode.episode_id;
     state.episodeDayTime = episode.episode_day_time;
     state.checkpoint = null;
@@ -507,7 +519,9 @@ function resumeMatchFromCheckpoint(checkpoint) {
   state.episodeDayTime = checkpoint.episode_day_time;
   state.openingNarrations = {};
   state.started = true;
-  state.round = checkpoint.next_rank - 1;
+  state.round = checkpoint.episode_completed
+    ? state.questions.length - 1
+    : checkpoint.next_rank - 1;
   state.scores = { ...checkpoint.scores };
   state.winnings = { ...checkpoint.winnings };
   state.prizeWins = {
@@ -523,6 +537,13 @@ function resumeMatchFromCheckpoint(checkpoint) {
       `${selectedModelLabel(dom.models[name])} · low effort`;
   }
   dom.setup.hidden = true;
+  if (checkpoint.episode_completed) {
+    state.racing = false;
+    state.settled = true;
+    showFinal();
+    return;
+  }
+
   renderRound();
 }
 
@@ -749,6 +770,23 @@ async function playCurrentRound() {
     });
     if (!response.ok) {
       const errorPayload = await response.json();
+      if (
+        response.status === 409 &&
+        errorPayload.code === "round_already_complete" &&
+        errorPayload.checkpoint?.active
+      ) {
+        state.racing = false;
+        stopRaceTimers();
+        for (const name of ["claude", "codex"]) {
+          contestantDom[name].panel.classList.remove("is-thinking");
+          contestantDom[name].card.classList.remove("is-thinking");
+        }
+        resumeMatchFromCheckpoint(errorPayload.checkpoint);
+        dom.live.textContent = errorPayload.checkpoint.episode_completed
+          ? "That round was already saved. Showing the final result."
+          : `That round was already saved. Continuing with question ${errorPayload.checkpoint.next_rank}.`;
+        return;
+      }
       throw new Error(errorPayload.error || "The round could not be completed.");
     }
 
@@ -773,11 +811,22 @@ async function playCurrentRound() {
     if (!result) throw new Error("The race ended without a final result.");
 
     state.racing = false;
-    state.settled = true;
     stopRaceTimers();
     renderContestantResult("claude", result.results.claude, result.winner);
     renderContestantResult("codex", result.results.codex, result.winner);
     renderChoiceSelections(result.results);
+    if (!result.round_complete) {
+      state.settled = false;
+      dom.hostLine.textContent =
+        "Round incomplete. Nothing was saved; retrying calls both contestants again.";
+      dom.live.textContent = dom.hostLine.textContent;
+      dom.actionLabel.textContent = "Retry round";
+      dom.roundAction.disabled = false;
+      studio.setMode("idle");
+      return;
+    }
+
+    state.settled = true;
     if (result.winner) {
       state.scores[result.winner] += 1;
       contestantDom[result.winner].score.textContent = state.scores[result.winner];
@@ -858,9 +907,6 @@ dom.expandQuestion.addEventListener("click", openQuestion);
 dom.closeQuestion.addEventListener("click", closeQuestion);
 dom.questionModal.addEventListener("click", (event) => {
   if (event.target === dom.questionModal) closeQuestion();
-});
-dom.openSetup.addEventListener("click", () => {
-  if (!state.racing && !state.started) dom.setup.hidden = false;
 });
 dom.restart.addEventListener("click", () => {
   stopNarration();

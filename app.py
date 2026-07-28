@@ -74,6 +74,15 @@ class ProviderError(RuntimeError):
     pass
 
 
+class RoundAlreadyCompleteError(ProviderError):
+    def __init__(self, episode_id: str, rank: int):
+        super().__init__(
+            f"Round {rank} is already complete for this episode. "
+            "Restoring the saved game state."
+        )
+        self.episode_id = episode_id
+
+
 @dataclass(slots=True)
 class ProviderResponse:
     answer: str
@@ -427,6 +436,35 @@ def game_questions():
     )
 
 
+@app.get("/api/game/questions/download")
+def download_questions():
+    payload = {
+        "title": "Model Millionaire questions and answers",
+        "count": len(QUESTIONS),
+        "questions": [
+            {
+                "rank": question["rank"],
+                "benchmark": question["benchmark"],
+                "domain": question["domain"],
+                "subject": question["subject"],
+                "question": question["question"],
+                "options": _answer_options(question),
+                "correct_option": _correct_option_label(question),
+                "expected_answer": question["ground_truth"]["answer"],
+            }
+            for question in QUESTIONS
+        ],
+    }
+    response = Response(
+        f"{json.dumps(payload, indent=2, ensure_ascii=False)}\n",
+        content_type="application/json; charset=utf-8",
+    )
+    response.headers["Content-Disposition"] = (
+        'attachment; filename="model-millionaire-questions-and-answers.json"'
+    )
+    return response
+
+
 def _game_prompt(
     question: dict[str, Any],
     *,
@@ -599,9 +637,52 @@ def _round_winner(results: dict[str, dict[str, Any]]) -> str | None:
     return min(correct, key=lambda result: result["latency_ms"])["provider"]
 
 
+def _round_results_complete(results: dict[str, dict[str, Any]]) -> bool:
+    return all(
+        name in results
+        and not results[name].get("error")
+        and bool(str(results[name].get("answer", "")).strip())
+        for name in CONTESTANT_NAMES
+    )
+
+
 def _history_path() -> Path:
     configured = app.config.get("HISTORY_FILE")
     return Path(configured) if configured else HISTORY_FILE
+
+
+def _history_record_complete(record: dict[str, Any]) -> bool:
+    return all(
+        isinstance(record.get(key), str) and bool(record[key].strip())
+        for key in ("claude_code_answer", "codex_answer")
+    )
+
+
+def _read_history_records() -> list[dict[str, Any]]:
+    try:
+        history = json.loads(_history_path().read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []
+    if not isinstance(history, list):
+        raise RuntimeError(f"{_history_path().name} must contain a JSON array.")
+    return [item for item in history if isinstance(item, dict)]
+
+
+def _prune_incomplete_history() -> None:
+    history_path = _history_path()
+    temporary_path = history_path.with_suffix(".json.tmp")
+    with HISTORY_LOCK:
+        history = _read_history_records()
+        complete_history = [
+            record for record in history if _history_record_complete(record)
+        ]
+        if len(complete_history) == len(history):
+            return
+        temporary_path.write_text(
+            f"{json.dumps(complete_history, indent=2, ensure_ascii=False)}\n",
+            encoding="utf-8",
+        )
+        temporary_path.replace(history_path)
 
 
 def _append_history(
@@ -631,6 +712,23 @@ def _append_history(
             history = []
         if not isinstance(history, list):
             raise RuntimeError(f"{history_path.name} must contain a JSON array.")
+
+        history = [
+            item
+            for item in history
+            if not (
+                isinstance(item, dict)
+                and item.get("question") == record["question"]
+                and not _history_record_complete(item)
+            )
+        ]
+        if any(
+            item.get("question") == record["question"]
+            and item.get("prompt_sent_at") == record["prompt_sent_at"]
+            for item in history
+            if isinstance(item, dict)
+        ):
+            return
 
         history.append(record)
         temporary_path.write_text(
@@ -711,15 +809,42 @@ def _write_narration_episodes(
     temporary_path.replace(path)
 
 
+def _question_record_is_durable(
+    question: dict[str, Any],
+    history: list[dict[str, Any]],
+) -> bool:
+    if not question.get("narration_completed_at"):
+        return False
+
+    contestant_results = question.get("contestant_results")
+    if isinstance(contestant_results, dict) and contestant_results:
+        return _round_results_complete(contestant_results)
+
+    question_text = question.get("question")
+    if not question_text:
+        return True
+    matching_history = [
+        record
+        for record in history
+        if record.get("question") == question_text
+    ]
+    return bool(
+        matching_history
+        and _history_record_complete(matching_history[-1])
+    )
+
+
 def _checkpoint_from_episode(episode: dict[str, Any]) -> dict[str, Any]:
+    history = _read_history_records()
     completed_by_rank: dict[int, dict[str, Any]] = {}
     for question in episode.get("questions", []):
         rank = question.get("rank")
-        if (
+        if not (
             isinstance(rank, int)
             and rank in QUESTIONS_BY_RANK
-            and question.get("narration_completed_at")
         ):
+            continue
+        if _question_record_is_durable(question, history):
             completed_by_rank[rank] = question
 
     scores = {"claude": 0, "codex": 0}
@@ -743,36 +868,104 @@ def _checkpoint_from_episode(episode: dict[str, Any]) -> dict[str, Any]:
         ),
         len(QUESTIONS) + 1,
     )
-    active = (
-        not episode.get("episode_completed_at")
-        and next_rank <= len(QUESTIONS)
+    episode_completed = bool(
+        next_rank > len(QUESTIONS)
+        or (
+            episode.get("episode_completed_at")
+            and not episode.get("questions")
+        )
+    )
+    active = bool(
+        (not episode_completed and next_rank <= len(QUESTIONS))
+        or (episode_completed and completed_rounds)
     )
     return {
         "active": active,
+        "episode_completed": episode_completed,
         "episode_id": episode.get("episode_id"),
         "episode_day_time": episode.get("episode_day_time"),
         "claude_model": episode.get("claude_model") or DEFAULT_CLAUDE_MODEL,
         "codex_model": episode.get("codex_model") or DEFAULT_CODEX_MODEL,
         "completed_rounds": completed_rounds,
-        "next_rank": next_rank if active else None,
+        "next_rank": (
+            next_rank
+            if active and not episode_completed
+            else None
+        ),
         "scores": scores,
         "winnings": winnings,
         "prize_wins": prize_wins,
     }
 
 
+def _episode_progress(episode: dict[str, Any]) -> tuple[int, int, int]:
+    checkpoint = _checkpoint_from_episode(episode)
+    completed_count = len(checkpoint["completed_rounds"])
+    return (
+        completed_count,
+        1 if checkpoint.get("episode_completed") else 0,
+        len(episode.get("questions", [])),
+    )
+
+
+def _best_episode_for_model_pair(
+    episodes: list[dict[str, Any]],
+    claude_model: str,
+    codex_model: str,
+) -> dict[str, Any] | None:
+    candidates = [
+        (index, episode)
+        for index, episode in enumerate(episodes)
+        if (episode.get("claude_model") or DEFAULT_CLAUDE_MODEL) == claude_model
+        and (episode.get("codex_model") or DEFAULT_CODEX_MODEL) == codex_model
+    ]
+    if not candidates:
+        return None
+    return max(
+        candidates,
+        key=lambda item: (*_episode_progress(item[1]), item[0]),
+    )[1]
+
+
 def _latest_game_checkpoint() -> dict[str, Any]:
+    _prune_incomplete_history()
     path = _narration_path()
     with NARRATION_LOCK:
         episodes = _read_narration_episodes(path)
         if episodes:
-            checkpoint = _checkpoint_from_episode(episodes[-1])
+            latest = episodes[-1]
+            claude_model = latest.get("claude_model") or DEFAULT_CLAUDE_MODEL
+            codex_model = latest.get("codex_model") or DEFAULT_CODEX_MODEL
+            episode = _best_episode_for_model_pair(
+                episodes,
+                claude_model,
+                codex_model,
+            ) or latest
+            checkpoint = _checkpoint_from_episode(episode)
             if checkpoint["active"]:
                 return checkpoint
     return {"active": False}
 
 
-def _completed_ranks_for_episode(episode_id: str) -> set[int]:
+def _game_checkpoint_for_episode(episode_id: str) -> dict[str, Any]:
+    path = _narration_path()
+    with NARRATION_LOCK:
+        episodes = _read_narration_episodes(path)
+        episode = next(
+            (item for item in episodes if item.get("episode_id") == episode_id),
+            None,
+        )
+    if episode is None:
+        return {"active": False}
+    return _checkpoint_from_episode(episode)
+
+
+def _round_snapshot_for_episode(
+    episode_id: str,
+    rank: int,
+    claude_model: str,
+    codex_model: str,
+) -> bool:
     path = _narration_path()
     with NARRATION_LOCK:
         episodes = _read_narration_episodes(path)
@@ -782,14 +975,35 @@ def _completed_ranks_for_episode(episode_id: str) -> set[int]:
         )
         if episode is None:
             raise ProviderError("Choose a valid narration episode.")
-        return {
-            question["rank"]
-            for question in episode.get("questions", [])
-            if (
-                isinstance(question.get("rank"), int)
-                and question.get("narration_completed_at")
+
+        saved_claude_model = (
+            episode.get("claude_model") or DEFAULT_CLAUDE_MODEL
+        )
+        saved_codex_model = (
+            episode.get("codex_model") or DEFAULT_CODEX_MODEL
+        )
+        if (
+            saved_claude_model != claude_model
+            or saved_codex_model != codex_model
+        ):
+            raise ProviderError(
+                "This episode is locked to its original Claude and Codex models."
             )
-        }
+
+        question_record = next(
+            (
+                item
+                for item in episode.get("questions", [])
+                if item.get("rank") == rank
+            ),
+            None,
+        )
+        if question_record is None:
+            return False
+        return _question_record_is_durable(
+            question_record,
+            _read_history_records(),
+        )
 
 
 def _now_local_iso() -> str:
@@ -864,26 +1078,44 @@ def _question_narration(question: dict[str, Any]) -> str:
 
 def _create_narration_episode(payload: dict[str, Any]) -> dict[str, Any]:
     now = datetime.now().astimezone()
-    episode = {
-        "episode_id": str(uuid.uuid4()),
-        "episode_day_time": now.isoformat(timespec="milliseconds"),
-        "episode_date": now.date().isoformat(),
-        "episode_time": now.strftime("%H:%M:%S"),
-        "episode_timezone": str(now.tzinfo),
-        "claude_model": payload.get("claude_model") or DEFAULT_CLAUDE_MODEL,
-        "codex_model": payload.get("codex_model") or DEFAULT_CODEX_MODEL,
-        "claude_reasoning_effort": LOWEST_REASONING_EFFORT,
-        "codex_reasoning_effort": LOWEST_REASONING_EFFORT,
-        "narrator_voice": str(
-            app.config.get("NARRATOR_VOICE", DEFAULT_NARRATOR_VOICE)
-        ),
-        "questions": [],
-        "episode_completed_at": None,
-    }
+    claude_model = payload.get("claude_model") or DEFAULT_CLAUDE_MODEL
+    codex_model = payload.get("codex_model") or DEFAULT_CODEX_MODEL
     path = _narration_path()
     with NARRATION_LOCK:
         episodes = _read_narration_episodes(path)
-        episodes.append(episode)
+        existing = _best_episode_for_model_pair(
+            episodes,
+            claude_model,
+            codex_model,
+        )
+        if existing is not None:
+            reused = dict(existing)
+            reused["_reused"] = True
+            return reused
+
+        episode = {
+            "episode_id": str(uuid.uuid4()),
+            "episode_day_time": now.isoformat(timespec="milliseconds"),
+            "episode_date": now.date().isoformat(),
+            "episode_time": now.strftime("%H:%M:%S"),
+            "episode_timezone": str(now.tzinfo),
+            "claude_model": claude_model,
+            "codex_model": codex_model,
+            "claude_reasoning_effort": LOWEST_REASONING_EFFORT,
+            "codex_reasoning_effort": LOWEST_REASONING_EFFORT,
+            "narrator_voice": str(
+                app.config.get("NARRATOR_VOICE", DEFAULT_NARRATOR_VOICE)
+            ),
+            "questions": [],
+            "episode_completed_at": None,
+            "_reused": False,
+        }
+        stored_episode = {
+            key: value
+            for key, value in episode.items()
+            if key != "_reused"
+        }
+        episodes.append(stored_episode)
         _write_narration_episodes(path, episodes)
     return episode
 
@@ -928,6 +1160,7 @@ def _record_question_narration(
                         "result_narration": None,
                         "result_audio_url": None,
                         "winner": None,
+                        "contestant_results": {},
                         "narration_started_at": _now_local_iso(),
                         "narration_completed_at": None,
                     }
@@ -1027,6 +1260,12 @@ def _complete_question_narration(
         question_record["result_narration"] = result_narration
         question_record["result_audio_url"] = audio_url
         question_record["winner"] = _round_winner(results)
+        saved_at = _now_local_iso()
+        question_record["contestant_results"] = {
+            name: {**result, "saved_at": saved_at}
+            for name, result in results.items()
+            if name in CONTESTANT_NAMES
+        }
         question_record["narration_completed_at"] = _now_local_iso()
         episode["narrator_voice"] = str(
             app.config.get("NARRATOR_VOICE", DEFAULT_NARRATOR_VOICE)
@@ -1043,10 +1282,13 @@ def create_narration_episode():
     if not isinstance(payload, dict):
         return jsonify({"error": "Send a JSON request body."}), 400
     episode = _create_narration_episode(payload)
+    checkpoint = _checkpoint_from_episode(episode)
     return jsonify(
         {
             "episode_id": episode["episode_id"],
             "episode_day_time": episode["episode_day_time"],
+            "reused": bool(episode.get("_reused")),
+            "checkpoint": checkpoint,
         }
     )
 
@@ -1127,14 +1369,15 @@ def _prepare_round(payload: dict[str, Any]) -> dict[str, Any]:
         not isinstance(episode_id, str) or not episode_id
     ):
         raise ProviderError("Choose a valid narration episode.")
-    if (
-        episode_id
-        and rank in _completed_ranks_for_episode(episode_id)
-    ):
-        raise ProviderError(
-            f"Round {rank} is already complete for this episode. "
-            "Resume with the next unanswered question."
+    if episode_id:
+        completed = _round_snapshot_for_episode(
+            episode_id,
+            rank,
+            claude_model,
+            codex_model,
         )
+        if completed:
+            raise RoundAlreadyCompleteError(episode_id, rank)
 
     prior_scores = {
         "claude": payload.get("claude_score", 0),
@@ -1160,27 +1403,28 @@ def _prepare_round(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _submit_round(pool: ThreadPoolExecutor, round_data: dict[str, Any]):
-    return {
-        "claude": pool.submit(
-            _run_contestant,
-            "claude",
+    providers = {
+        "claude": (
             run_claude_with_trace,
-            round_data["prompts"]["claude"],
             round_data["claude_model"],
-            round_data["ground_truth"],
-            round_data["correct_label"],
-            round_data["answer_options"],
         ),
-        "codex": pool.submit(
-            _run_contestant,
-            "codex",
+        "codex": (
             run_codex_with_trace,
-            round_data["prompts"]["codex"],
             round_data["codex_model"],
+        ),
+    }
+    return {
+        name: pool.submit(
+            _run_contestant,
+            name,
+            provider,
+            round_data["prompts"][name],
+            model,
             round_data["ground_truth"],
             round_data["correct_label"],
             round_data["answer_options"],
-        ),
+        )
+        for name, (provider, model) in providers.items()
     }
 
 
@@ -1188,12 +1432,14 @@ def _round_response(
     round_data: dict[str, Any],
     results: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
+    round_complete = _round_results_complete(results)
     return {
         "rank": round_data["rank"],
-        "ground_truth": round_data["ground_truth"],
-        "winner": _round_winner(results),
+        "ground_truth": round_data["ground_truth"] if round_complete else None,
+        "winner": _round_winner(results) if round_complete else None,
         "results": results,
         "fresh_inference": True,
+        "round_complete": round_complete,
     }
 
 
@@ -1205,6 +1451,14 @@ def play_round():
 
     try:
         round_data = _prepare_round(payload)
+    except RoundAlreadyCompleteError as exc:
+        return jsonify(
+            {
+                "error": str(exc),
+                "code": "round_already_complete",
+                "checkpoint": _game_checkpoint_for_episode(exc.episode_id),
+            }
+        ), 409
     except ProviderError as exc:
         return jsonify({"error": str(exc)}), 400
 
@@ -1215,18 +1469,26 @@ def play_round():
         thread_name_prefix=f"round-{round_data['rank']}",
     ) as pool:
         futures = _submit_round(pool, round_data)
-        results = {name: future.result() for name, future in futures.items()}
+        results = {}
+        for name, future in futures.items():
+            results[name] = future.result()
 
-    result_narration = _round_result_narration(round_data, results)
+    round_complete = _round_results_complete(results)
+    result_narration = (
+        _round_result_narration(round_data, results)
+        if round_complete
+        else None
+    )
     narration_audio_url = None
-    if round_data["episode_id"]:
+    if round_complete and round_data["episode_id"]:
         narration_audio_url = _complete_question_narration(
             round_data["episode_id"],
             round_data,
             results,
             result_narration,
         )
-    _append_history(round_data["question"], round_data["ground_truth"], results)
+    if round_complete:
+        _append_history(round_data["question"], round_data["ground_truth"], results)
     response_payload = _round_response(round_data, results)
     response_payload["narration"] = result_narration
     response_payload["narration_audio_url"] = narration_audio_url
@@ -1241,6 +1503,14 @@ def play_round_stream():
 
     try:
         round_data = _prepare_round(payload)
+    except RoundAlreadyCompleteError as exc:
+        return jsonify(
+            {
+                "error": str(exc),
+                "code": "round_already_complete",
+                "checkpoint": _game_checkpoint_for_episode(exc.episode_id),
+            }
+        ), 409
     except ProviderError as exc:
         return jsonify({"error": str(exc)}), 400
 
@@ -1265,16 +1535,26 @@ def play_round_stream():
                     + "\n"
                 )
 
-        result_narration = _round_result_narration(round_data, results)
+        round_complete = _round_results_complete(results)
+        result_narration = (
+            _round_result_narration(round_data, results)
+            if round_complete
+            else None
+        )
         narration_audio_url = None
-        if round_data["episode_id"]:
+        if round_complete and round_data["episode_id"]:
             narration_audio_url = _complete_question_narration(
                 round_data["episode_id"],
                 round_data,
                 results,
                 result_narration,
             )
-        _append_history(round_data["question"], round_data["ground_truth"], results)
+        if round_complete:
+            _append_history(
+                round_data["question"],
+                round_data["ground_truth"],
+                results,
+            )
         final_payload = _round_response(round_data, results)
         final_payload["narration"] = result_narration
         final_payload["narration_audio_url"] = narration_audio_url
