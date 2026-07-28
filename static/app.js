@@ -42,16 +42,6 @@ const dom = {
     claude: document.querySelector("[data-claude-model-label]"),
     codex: document.querySelector("[data-codex-model-label]"),
   },
-  traces: Object.fromEntries(
-    ["claude", "codex"].map((name) => [
-      name,
-      {
-        panel: document.querySelector(`[data-trace-panel="${name}"]`),
-        state: document.querySelector(`[data-trace-state="${name}"]`),
-        text: document.querySelector(`[data-trace-text="${name}"]`),
-      },
-    ]),
-  ),
   roundNumber: document.querySelector("[data-round-number]"),
   questionValue: document.querySelector("[data-question-value]"),
   progress: document.querySelector("[data-progress]"),
@@ -420,9 +410,6 @@ function resetContestant(name) {
   elements.verdict.textContent = "No verdict";
   elements.latency.textContent = "—";
   elements.latency.classList.remove("is-live");
-  dom.traces[name].panel.className = "trace-bubble";
-  dom.traces[name].state.textContent = "Fresh round";
-  dom.traces[name].text.textContent = "No provider summary yet.";
 }
 
 function renderRound() {
@@ -585,10 +572,6 @@ function setThinking() {
     elements.verdict.textContent = "Pending";
     elements.latency.textContent = "0.00s";
     elements.latency.classList.add("is-live");
-    dom.traces[name].panel.className = "trace-bubble is-thinking";
-    dom.traces[name].state.textContent = "Waiting";
-    dom.traces[name].text.textContent =
-      "Fresh inference in progress. No prior-round context is attached.";
   }
   studio.setMode("thinking");
 }
@@ -658,21 +641,6 @@ function renderContestantResult(name, result, winner) {
     elements.panel.classList.add("is-winner");
   }
 
-  const trace = dom.traces[name];
-  if (result.error) {
-    trace.panel.className = "trace-bubble is-error";
-    trace.state.textContent = "Unavailable";
-    trace.text.textContent = "The provider did not complete this round.";
-  } else if (result.trace) {
-    trace.panel.className = "trace-bubble is-available";
-    trace.state.textContent = "Provider summary";
-    trace.text.textContent = result.trace;
-  } else {
-    trace.panel.className = "trace-bubble is-unavailable";
-    trace.state.textContent = "Not exposed";
-    trace.text.textContent =
-      "This provider did not return a public reasoning summary for the round.";
-  }
 }
 
 async function readRoundStream(response, onEvent) {

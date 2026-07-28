@@ -54,8 +54,7 @@ Open <http://127.0.0.1:5000>.
   `ai_frontier_hard_questions.json`.
 - If both models are correct, the lower end-to-end latency wins the point.
 - No prompt, answer, or thread is carried into the next round.
-- The selected model is shown above each contestant. Public provider reasoning
-  summaries appear when exposed; hidden reasoning is never inferred or shown.
+- The selected model is shown above each contestant.
 - The presenter uses macOS's built-in offline `say` voice and locally served WAV
   files. No external speech or summarization API is used. Long prompts are
   shortened locally before narration. The exact saved narration is also shown

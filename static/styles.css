@@ -326,84 +326,6 @@ button:disabled {
   line-height: 1;
 }
 
-.trace-bubble {
-  position: absolute;
-  top: 70px;
-  width: clamp(190px, 20vw, 230px);
-  min-height: 74px;
-  border: 1px solid var(--line);
-  border-left: 2px solid var(--claude);
-  padding: 10px 12px;
-  background: rgba(4, 9, 18, 0.88);
-  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.32);
-  text-align: left;
-  transition: border-color 180ms ease, opacity 180ms ease;
-}
-
-.contestant--claude .trace-bubble {
-  left: 118px;
-}
-
-.contestant--codex .trace-bubble {
-  right: 0;
-  border-right: 2px solid var(--codex);
-  border-left-width: 1px;
-}
-
-.trace-bubble header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding-bottom: 7px;
-  border-bottom: 1px solid var(--line);
-  font-family: "DM Mono", monospace;
-  font-size: 7px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-}
-
-.trace-bubble header span {
-  color: var(--muted);
-}
-
-.trace-bubble header i {
-  color: var(--gold);
-  font-style: normal;
-}
-
-.trace-bubble p {
-  display: -webkit-box;
-  overflow: hidden;
-  margin: 7px 0 0;
-  color: #c5cedf;
-  font-family: "DM Mono", monospace;
-  font-size: 8px;
-  line-height: 1.5;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-}
-
-.trace-bubble.is-thinking {
-  border-color: var(--gold);
-}
-
-.trace-bubble.is-thinking header i {
-  animation: signal 800ms ease-in-out infinite alternate;
-}
-
-.trace-bubble.is-available {
-  border-color: var(--correct);
-}
-
-.trace-bubble.is-unavailable {
-  opacity: 0.7;
-}
-
-.trace-bubble.is-error {
-  border-color: var(--wrong);
-}
-
 .presenter-subtitles {
   position: fixed;
   top: clamp(395px, 48.5vh, 450px);
@@ -1145,34 +1067,6 @@ button:disabled {
 
   .score {
     font-size: 28px;
-  }
-
-  .trace-bubble {
-    top: 66px;
-    width: calc(50vw - 21px);
-    min-height: 68px;
-    padding: 8px;
-  }
-
-  .contestant--claude .trace-bubble {
-    left: 0;
-  }
-
-  .contestant--codex .trace-bubble {
-    right: 0;
-  }
-
-  .trace-bubble header {
-    display: block;
-  }
-
-  .trace-bubble header i {
-    display: block;
-    margin-top: 3px;
-  }
-
-  .trace-bubble p {
-    -webkit-line-clamp: 2;
   }
 
   .round-stage {

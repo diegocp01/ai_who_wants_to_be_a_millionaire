@@ -234,67 +234,6 @@ body {
   color: var(--studio-mint);
 }
 
-.trace-bubble {
-  top: 92px;
-  width: 205px;
-  min-height: 66px;
-  max-height: 76px;
-  overflow: hidden;
-  border: 1px solid rgba(240, 125, 67, 0.42);
-  border-radius: 18px;
-  padding: 10px 13px;
-  background: rgba(10, 12, 16, 0.58);
-  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.24);
-  backdrop-filter: blur(10px);
-}
-
-.trace-bubble::after {
-  position: absolute;
-  bottom: -6px;
-  left: 24px;
-  width: 10px;
-  height: 10px;
-  border-right: 1px solid currentColor;
-  border-bottom: 1px solid currentColor;
-  background: rgba(10, 12, 16, 0.72);
-  content: "";
-  transform: rotate(45deg);
-}
-
-.contestant--claude .trace-bubble {
-  left: 170px;
-  color: rgba(240, 125, 67, 0.44);
-}
-
-.contestant--codex .trace-bubble {
-  right: auto;
-  left: 112px;
-  border-color: rgba(119, 181, 255, 0.44);
-  color: rgba(119, 181, 255, 0.44);
-}
-
-.trace-bubble header {
-  padding: 0;
-  border: 0;
-  font-size: 8px;
-}
-
-.trace-bubble header span {
-  color: var(--studio-gold);
-}
-
-.contestant--codex .trace-bubble header span {
-  color: #8dbfff;
-}
-
-.trace-bubble p {
-  margin-top: 8px;
-  color: #c7cad0;
-  font-size: 8px;
-  line-height: 1.45;
-  -webkit-line-clamp: 2;
-}
-
 .stage-figures {
   position: fixed;
   inset: 0;
@@ -684,10 +623,6 @@ body {
     top: 100px;
   }
 
-  .trace-bubble {
-    top: 86px;
-  }
-
   .presenter-figure {
     top: 98px;
     height: 465px;
@@ -752,21 +687,6 @@ body {
 
   .contestant h2 {
     font-size: 22px;
-  }
-
-  .trace-bubble {
-    top: 76px;
-    width: min(195px, 42vw);
-    min-height: 62px;
-  }
-
-  .contestant--claude .trace-bubble {
-    left: 0;
-  }
-
-  .contestant--codex .trace-bubble {
-    right: 0;
-    left: auto;
   }
 
   .presenter-figure {
@@ -866,10 +786,6 @@ body {
 
   .contestant--codex .score {
     order: 0;
-  }
-
-  .trace-bubble {
-    display: none;
   }
 
   .presenter-figure {
